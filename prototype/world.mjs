@@ -11,6 +11,26 @@ export function segmentDistance(p,a,b){const dx=b.x-a.x,dz=b.z-a.z,l=dx*dx+dz*dz
 function intersects(points,b=SURVEY_BOUNDS){return Math.max(...points.map(p=>p[0]))>=b.left&&Math.min(...points.map(p=>p[0]))<=b.right&&Math.max(...points.map(p=>p[1]))>=b.top&&Math.min(...points.map(p=>p[1]))<=b.bottom;}
 export function sectionAt(p){return p.x>toWorld([350,0]).x?6:p.z<toWorld([0,25]).z?5:p.z<toWorld([0,145]).z?4:p.z<toWorld([0,258]).z?3:p.z<toWorld([0,422]).z?2:1;}
 const widths={primary:8.4,secondary:6.6,tertiary:4.6,residential:2.7,living_street:2.7,unclassified:2.5,service:1.8,pedestrian:3.4,footway:1.5,path:1.5,steps:1.4};
+// Index static footprints once; exact polygon tests still decide collisions.
+const COLLISION_CELL = 8;
+function indexCollisions(buildings){
+ const cells=new Map();
+ for(const building of buildings){
+  if(building.baseHeight>=PLAYER_HEIGHT+.1)continue;
+  const xs=building.points.map(p=>p.x),zs=building.points.map(p=>p.z);
+  for(let x=Math.floor(Math.min(...xs)/COLLISION_CELL);x<=Math.floor(Math.max(...xs)/COLLISION_CELL);x++){
+   for(let z=Math.floor(Math.min(...zs)/COLLISION_CELL);z<=Math.floor(Math.max(...zs)/COLLISION_CELL);z++){
+    const key=`${x},${z}`;
+    if(!cells.has(key))cells.set(key,[]);
+    cells.get(key).push(building);
+   }
+  }
+ }
+ return cells;
+}
+function blocksMovement(building,p,r){
+ return (building.baseHeight||0)<PLAYER_HEIGHT+.1 && (inside(p,building.points)||building.points.some((a,i)=>segmentDistance(p,a,building.points[(i+1)%building.points.length])<r));
+}
 export function createWorld(source){
  const bounds={minX:(SURVEY_BOUNDS.left-225)*SCALE,maxX:(SURVEY_BOUNDS.right-225)*SCALE,minZ:(SURVEY_BOUNDS.top-525)*SCALE,maxZ:(SURVEY_BOUNDS.bottom-525)*SCALE};
  const makeRoad=r=>({...r,points:r.points.map(toWorld),width:(widths[r.kind]||2.5)*SCALE,pedestrian:['footway','path','steps','pedestrian'].includes(r.kind)});
@@ -53,14 +73,20 @@ export function createWorld(source){
   {id:'sinchon-road-east',name:'신촌로 동쪽',...toWorld([450.72,506.96]),text:'신촌로 동쪽 구간이에요. 서쪽으로 돌아가면 신촌오거리와 현대백화점 방향이에요. 주변 건물의 외관과 층수는 순차 확인 중이에요.'}
 
  ];
- const world={bounds,roads,buildings,sceneryBuildings,sceneryRoads,parks,exits,landmarks};
+ const world={bounds,roads,buildings,sceneryBuildings,sceneryRoads,parks,exits,landmarks,collisionCells:indexCollisions(buildings)};
  world.spawn=findFree(world,toWorld([235,543]));
  return world;
 }
 export function walkable(world,p,r=.28){
  const b=world.bounds;if(p.x<b.minX+r||p.x>b.maxX-r||p.z<b.minZ+r||p.z>b.maxZ-r)return false;
  if((world.obstacles||[]).some(o=>Math.hypot(p.x-o.x,p.z-o.z)<r+o.r))return false;
- return !world.buildings.some(b=>(b.baseHeight||0)<PLAYER_HEIGHT+.1&&(inside(p,b.points)||b.points.some((a,i)=>segmentDistance(p,a,b.points[(i+1)%b.points.length])<r)));
+ if(!world.collisionCells)return !world.buildings.some(building=>blocksMovement(building,p,r));
+ for(let x=Math.floor((p.x-r)/COLLISION_CELL);x<=Math.floor((p.x+r)/COLLISION_CELL);x++){
+  for(let z=Math.floor((p.z-r)/COLLISION_CELL);z<=Math.floor((p.z+r)/COLLISION_CELL);z++){
+   if(world.collisionCells.get(`${x},${z}`)?.some(building=>blocksMovement(building,p,r)))return false;
+  }
+ }
+ return true;
 }
 export function findFree(world,p){if(walkable(world,p))return {...p};for(let r=.5;r<10;r+=.5)for(let a=0;a<Math.PI*2;a+=Math.PI/12){const q={x:p.x+Math.cos(a)*r,z:p.z+Math.sin(a)*r};if(walkable(world,q))return q;}throw Error('No accessible starting point');}
 export function cameraVector(x,z,yaw){const l=Math.hypot(x,z);if(!l)return {x:0,z:0};return {x:(x*Math.cos(yaw)+z*Math.sin(yaw))/l,z:(-x*Math.sin(yaw)+z*Math.cos(yaw))/l};}
@@ -150,8 +176,10 @@ function equivalentYaw(yaw,reference){
 
 class StreetHeading{
  constructor(roads){this.roads=cameraRoads(roads);}
- reset(position){this.sample={...position};this.selected=null;this.update(position,true);}
+ reset(position){this.sample={...position};this.projected=null;this.selected=null;this.update(position,true);}
  update(position,force=false){
+  if(!force&&this.projected?.x===position.x&&this.projected?.z===position.z)return;
+  this.projected={...position};
   const dx=position.x-this.sample.x,dz=position.z-this.sample.z,d=Math.hypot(dx,dz);
   if(force||d>=.3){
    const hits=this.roads.map(r=>projectRoad(position,r));
