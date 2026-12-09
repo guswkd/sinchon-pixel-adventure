@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import {createWorld,toWorld,inside,walkable,movePlayer,cameraVector,TurnWalkInput,OcclusionCamera,OCCLUSION_ANGLES,SURVEY_BOUNDS,sectionAt,angleDelta} from '../prototype/world.mjs';
+import {createWorld,toWorld,inside,walkable,movePlayer,cameraVector,TurnWalkInput,TURN_ONLY_SECONDS,OcclusionCamera,OCCLUSION_ANGLES,SURVEY_BOUNDS,sectionAt,angleDelta} from '../prototype/world.mjs';
 const sandbox={};vm.createContext(sandbox);vm.runInContext(fs.readFileSync(new URL('../assets/city-geography.js',import.meta.url),'utf8')+';this.data=CITY_GEOGRAPHY;',sandbox);const world=createWorld(sandbox.data);
 assert.ok(walkable(world,world.spawn));assert.equal(world.exits.length,8);
 assert.ok(world.buildings.some(b=>b.type==='hyundai'));assert.ok(world.buildings.some(b=>b.type==='uplex'));
@@ -11,8 +11,8 @@ for(let i=0;i<queue.length;i++){const p=queue[i];reachable.push(p);for(const [dx
 for(const l of world.landmarks)assert.ok(reachable.some(p=>Math.hypot(p.x-l.x,p.z-l.z)<4),l.name+' is reachable from the station');
 console.log('PASS surveyed outdoor scene:',world.buildings.length,'buildings,',world.roads.length,'roads;',world.landmarks.length,'landmarks reachable');
 for(const yaw of [0,Math.PI/4,Math.PI/2,Math.PI]){const v=cameraVector(1,-1,yaw);assert.ok(Math.abs(Math.hypot(v.x,v.z)-1)<1e-9,'diagonals do not run faster');const right=cameraVector(1,0,yaw),up=cameraVector(0,-1,yaw);assert.ok(Math.abs(right.x*up.x+right.z*up.z)<1e-9);}
-const input=new TurnWalkInput();input.press('up',0,-1);assert.equal(input.update(.1,0).walking,false);assert.equal(input.update(.049,0).walking,false);assert.equal(input.update(.001,0).walking,true);const rotated=input.update(.1,Math.PI/2);assert.ok(Math.abs(rotated.vector.x)<1e-9&&Math.abs(rotated.vector.z+1)<1e-9,'held up keeps its initial world heading');assert.ok(rotated.walking,'camera rotation does not restart the turn delay');input.release('up');assert.equal(input.update(.1,1).walking,false);input.press('right',1,0);assert.equal(input.update(.1,1).walking,false);input.clear();assert.equal(input.update(1,1).walking,false);
-input.press('touch1',0,-1);input.press('touch2',1,0);const diagonal=input.update(.2,0);assert.ok(diagonal.walking);assert.ok(Math.abs(diagonal.vector.x+diagonal.vector.z)<1e-9);input.release('touch1');assert.equal(input.update(.05,0).walking,false,'changing touch direction gets a fresh turn delay');
+const input=new TurnWalkInput();input.press('up',0,-1);assert.equal(input.update(.08,0).walking,false);assert.equal(input.update(.029,0).walking,false);assert.equal(input.update(.001,0).walking,true);const rotated=input.update(.1,Math.PI/2);assert.ok(Math.abs(rotated.vector.x)<1e-9&&Math.abs(rotated.vector.z+1)<1e-9,'held up keeps its initial world heading');assert.ok(rotated.walking,'camera rotation does not restart the turn delay');input.release('up');assert.equal(input.update(.1,1).walking,false);input.press('right',1,0);assert.equal(input.update(.1,1).walking,false);input.clear();assert.equal(input.update(1,1).walking,false);
+input.press('touch1',0,-1);input.press('touch2',1,0);const diagonal=input.update(.2,0);assert.ok(diagonal.walking);assert.ok(Math.abs(diagonal.vector.x+diagonal.vector.z)<1e-9);input.release('touch1');assert.equal(input.update(.05,0).walking,true,'changing touch direction during a walk does not restart the delay');
 console.log('PASS camera-relative input: tap, hold, normalized diagonal, press-time camera heading and multitouch');
 const simple={bounds:{minX:-10,maxX:10,minZ:-10,maxZ:10},buildings:[{points:[{x:0,z:-2},{x:3,z:-2},{x:3,z:2},{x:0,z:2}]}]};
 const stopped=movePlayer(simple,{x:-3,z:0},{x:1,z:0},10);assert.ok(stopped.x<-.27,'swept collision prevents crossing a whole building');
@@ -64,24 +64,55 @@ for(const speed of [5.2,9.2])for(const hz of [30,60,120]){
  keys.press('up',0,-1);
  for(let i=0;i<hz*4;i++){
   const control=keys.update(1/hz,camera.yaw),next=steps.update(world,p,control,1/hz,speed);
-  if(i/hz<.15-1/hz)assert.equal(next,p,'short press stays on the current block');
+  if(i/hz<TURN_ONLY_SECONDS-1/hz)assert.equal(next,p,'short press stays on the current block');
   assert.ok(p.z-next.z<=speed/hz+1e-8,'stride animates without jumping');
   p=next;
   camera.update(p,1/hz);
   assert.ok(Math.abs(p.x-start.x)<1e-9,'current camera does not steer held input');
  }
- assert.ok(Math.abs(start.z-p.z-speed*3.85)<=WALK_BLOCK,'block cadence maintains target speed');
+ assert.ok(Math.abs(start.z-p.z-speed*(4-TURN_ONLY_SECONDS))<=WALK_BLOCK,'block cadence maintains target speed');
  keys.release('up');
  for(let i=0;i<hz;i++)p=steps.update(world,p,keys.update(1/hz,camera.yaw),1/hz,speed);
  const blocks=(start.z-p.z)/WALK_BLOCK;
  assert.ok(Math.abs(blocks-Math.round(blocks))<1e-8,'release completes the current block');
  assert.equal(steps.update(world,p,keys.update(1/hz,camera.yaw),1/hz,speed),p,'release starts no additional stride');
 }
-const wallSteps=new BlockWalk();
-let wallPosition={x:-.8,z:0};
-for(let i=0;i<120;i++)wallPosition=wallSteps.update(simple,wallPosition,{walking:true,vector:{x:1,z:0}},1/60,9.2);
-assert.ok(wallPosition.x<-.27,'a full stride cannot jump through a wall');
-console.log('PASS block walking: cadence at 30/60/120 Hz, tap, release and swept wall collision');
+// The old interpolator recomputed sweep checkpoints and moved backwards
+// just before the stride finished at a wall, including the U-PLEX facade.
+for(const [map,start,vector] of [
+ [simple,{x:-.8,z:0},{x:1,z:0}],
+ [world,toWorld([235.5,470]),{x:-1,z:0}]
+])for(const hz of [30,60,120]){
+ const steps=new BlockWalk(),move={walking:true,vector};
+ let p=start;
+ for(let i=0;i<hz;i++){
+  const next=steps.update(map,p,move,1/hz,5.2);
+  assert.ok(walkable(map,next),'animated positions remain clear of walls');
+  assert.ok((next.x-p.x)*vector.x>=-1e-9,'stride never backs away from the wall during interpolation');
+  p=next;
+ }
+ assert.ok(Math.hypot(p.x-start.x,p.z-start.z)>.1,'test actually moves toward the wall');
+ const blocked=steps.update(map,p,move,1/hz,5.2);
+ assert.deepEqual(blocked,p,'a blocked input cannot cross the wall');
+ assert.equal(steps.moving,false,'blocked feet stop cycling');
+}
+
+const cornerInput=new TurnWalkInput(),cornerSteps=new BlockWalk();
+let corner={x:0,z:0};
+cornerInput.press('up',0,-1);
+for(let i=0;i<10;i++)corner=cornerSteps.update(open,corner,cornerInput.update(.02,0),.02,5.2);
+assert.ok(cornerSteps.step,'first stride is still in progress');
+cornerInput.release('up');
+cornerInput.press('right',1,0);
+const turn=cornerInput.update(.02,0,cornerSteps.moving);
+assert.equal(turn.startDelay,0,'replacing a direction mid-stride buffers the turn immediately');
+for(let i=0;i<8;i++)corner=cornerSteps.update(open,corner,turn,.02,5.2,true);
+assert.ok(corner.x>0,'next stride uses queued direction');
+assert.ok(Math.abs(corner.z+WALK_BLOCK)<1e-8,'a turn completes exactly one prior stride');
+assert.equal(cornerSteps.gait,'run','gait changes with the new stride');
+cornerSteps.update(open,corner,turn,.005,5.2,false);
+assert.equal(cornerSteps.gait,'run','releasing Shift does not swap the pose mid-stride');
+console.log('PASS stride timing, continuous corners, U-PLEX wall monotonicity, latched gait and release');
 
 const bridge=world.buildings.find(b=>b.id==='1041227528');
 assert.equal(bridge.type,'bridge');assert.ok(Math.abs(bridge.baseHeight-3.64)<1e-9);assert.ok(Math.abs(bridge.height-4.48)<1e-9);

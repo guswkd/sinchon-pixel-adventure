@@ -4,7 +4,7 @@ import {addHyundaiDetails} from './hyundai-model.mjs';
 import {DETAIL_ZONES,detailZoneAtSurvey} from './building-survey.mjs?v=4';
 import {addUplexDetails} from './uplex-model.mjs';
 import * as THREE from './vendor/three.module.min.js';
-import {createWorld,toWorld,inside,segmentDistance,sectionAt,walkable,findFree,BlockWalk,TurnWalkInput,OcclusionCamera,OCCLUSION_ANGLES,RunControl,SCALE,PLAYER_HEIGHT} from './world.mjs?v=23';
+import {createWorld,toWorld,inside,segmentDistance,sectionAt,walkable,findFree,BlockWalk,TurnWalkInput,OcclusionCamera,OCCLUSION_ANGLES,RunControl,SCALE,PLAYER_HEIGHT} from './world.mjs?v=24';
 import {paintAvatar,loadAvatar} from './avatar.mjs?v=5';
 const sprint=new RunControl(),blockWalk=new BlockWalk();
 const $=s=>document.querySelector(s),canvas=$('#scene');
@@ -18,7 +18,7 @@ renderer.setPixelRatio(1);renderer.outputColorSpace=THREE.SRGBColorSpace;rendere
 const scene=new THREE.Scene();scene.background=new THREE.Color('#c5e5fa');scene.fog=new THREE.Fog('#c5e5fa',95,150);
 scene.add(new THREE.HemisphereLight('#ffffff','#a8bdd8',2.0));const sun=new THREE.DirectionalLight('#fff9ee',1.1);sun.position.set(-40,65,30);scene.add(sun);
 const camera=new THREE.OrthographicCamera(-24,24,16,-16,.1,200);const view=new OcclusionCamera(world.spawn,world.roads);let yaw=view.yaw,zoomed=false;
-let player={...world.spawn},facing={x:0,z:1},distance=0,walkClock=0,walking=false,dialog=false,mapOpen=false,last=0,noticeTimer=0;
+let player={...world.spawn},facing={x:0,z:1},distance=0,walking=false,dialog=false,mapOpen=false,last=null,noticeTimer=0;
 const visited=new Set(),actors=[],buildingMeshes=[],visualByMesh=new Map();
 const follow=new THREE.Vector3(player.x,0,player.z),followTarget=new THREE.Vector3();
 const matCache=new Map();function material(color){if(!matCache.has(color))matCache.set(color,new THREE.MeshLambertMaterial({color}));return matCache.get(color);}
@@ -191,7 +191,7 @@ function home(){if(dialog)closeDialog();if(mapOpen)toggleMap(false);player={...w
 const dirs={ArrowUp:[0,-1],KeyW:[0,-1],ArrowDown:[0,1],KeyS:[0,1],ArrowLeft:[-1,0],KeyA:[-1,0],ArrowRight:[1,0],KeyD:[1,0]};
 window.addEventListener('keydown',e=>{if(e.ctrlKey||e.metaKey||e.altKey||['INPUT','TEXTAREA','SELECT','A'].includes(e.target?.tagName))return;const code=e.code;if(e.target?.tagName==='BUTTON'&&['Space','Enter'].includes(code))return;if(!dirs[code]&&!['KeyQ','KeyR','KeyC','KeyZ','KeyM','KeyE','Space','Enter','Escape','ShiftLeft','ShiftRight'].includes(code))return;e.preventDefault();if(code.startsWith('Shift')){sprint.press(code);return;}if(dirs[code]){if(!dialog&&!mapOpen&&!e.repeat)input.press(code,...dirs[code]);return;}if(e.repeat)return;if(code==='Escape'){if(dialog)closeDialog();if(mapOpen)toggleMap(false);return;}if(['Space','Enter','KeyE'].includes(code)){inspect();return;}if(code==='KeyM'){toggleMap();return;}if(dialog||mapOpen)return;if(code==='KeyQ')rotate(-Math.PI/4);if(code==='KeyR')rotate(Math.PI/4);if(code==='KeyC')toggleAuto();if(code==='KeyZ')toggleZoom();},{capture:true});
 window.addEventListener('keyup',e=>{input.release(e.code);if(e.code.startsWith('Shift'))sprint.release(e.code);});
-function clear(){input.clear();blockWalk.reset();sprint.clearHeld();}window.addEventListener('blur',clear);document.addEventListener('visibilitychange',clear);
+function clear(){input.clear();blockWalk.reset();sprint.clearHeld();last=null;}window.addEventListener('blur',clear);document.addEventListener('visibilitychange',clear);
 const touchDirs={up:[0,-1],down:[0,1],left:[-1,0],right:[1,0]};
 for(const b of document.querySelectorAll('[data-dir]')){b.addEventListener('pointerdown',e=>{e.preventDefault();if(dialog||mapOpen)return;b.setPointerCapture(e.pointerId);input.press('pointer:'+e.pointerId,...touchDirs[b.dataset.dir]);});for(const type of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(type,e=>{e.preventDefault();input.release('pointer:'+e.pointerId);});b.addEventListener('contextmenu',e=>e.preventDefault());}
 $('#rotate-left').onclick=()=>{rotate(-Math.PI/4);canvas.focus();};$('#rotate-right').onclick=()=>{rotate(Math.PI/4);canvas.focus();};$('#auto').onclick=toggleAuto;$('#run-toggle').onclick=()=>{sprint.toggle();syncRun();canvas.focus();};$('#zoom').onclick=toggleZoom;$('#inspect').onclick=inspect;$('#touch-inspect').onclick=inspect;$('#close-speech').onclick=closeDialog;$('#map-button').onclick=()=>toggleMap();$('#close-map').onclick=()=>toggleMap(false);$('#home').onclick=home;canvas.addEventListener('pointerdown',()=>canvas.focus());
@@ -251,17 +251,16 @@ function updateHUD(){
  for(const el of document.querySelectorAll('[data-section]')){if(Number(el.dataset.section)===section)el.setAttribute('aria-current','location');else el.removeAttribute('aria-current');}
  for(const p of world.landmarks)if(Math.hypot(player.x-p.x,player.z-p.z)<5&&!visited.has(p.id)){visited.add(p.id);document.querySelector(`[data-stop="${p.id}"]`).classList.add('visited');showNotice(visited.size===world.landmarks.length?'열린 구간의 모든 장소를 걸었어요.':p.name+'에 도착했어요.');}
 }
-function frame(ms){const dt=Math.min((ms-last)/1000||0,.05);last=ms;
+function frame(ms){const dt=last===null?0:Math.min((ms-last)/1000,.1);last=ms;
  walking=false;
  if(!dialog&&!mapOpen){
-  const control=input.update(dt,yaw);
-  if(control.facing&&!blockWalk.step)facing=control.vector;
-  const next=blockWalk.update(world,player,control,dt,sprint.speed);
+  const control=input.update(dt,yaw,blockWalk.moving);
+  const next=blockWalk.update(world,player,control,dt,sprint.speed,sprint.active);
   distance+=Math.hypot(next.x-player.x,next.z-player.z);
   player=next;
-  if(blockWalk.step)facing=blockWalk.step.vector;
   walking=blockWalk.moving;
-  if(walking)walkClock+=dt;
+  if(walking)facing=blockWalk.direction;
+  else if(control.facing)facing=control.vector;
  }
  visibilityAge+=dt;if(view.enabled&&visibilityAge>=.2){visibilityScores=sampleVisibility();visibilityAge=0;}
  view.update(player,dt,visibilityScores);yaw=view.yaw;
@@ -270,7 +269,7 @@ function frame(ms){const dt=Math.min((ms-last)/1000||0,.05);last=ms;
  follow.lerp(followTarget.set(player.x,0,player.z),1-Math.exp(-9*dt));
  const lookX=follow.x-Math.sin(yaw)*3,lookZ=follow.z-Math.cos(yaw)*3;
  camera.position.set(lookX+Math.sin(yaw)*42,38,lookZ+Math.cos(yaw)*42);camera.lookAt(lookX,0,lookZ);
- const screenX=facing.x*Math.cos(yaw)-facing.z*Math.sin(yaw),screenZ=facing.x*Math.sin(yaw)+facing.z*Math.cos(yaw),dir=Math.abs(screenX)>Math.abs(screenZ)?(screenX>0?2:1):(screenZ>0?0:3),gait=walking?(sprint.active?'run':'walk'):'idle',step=walking?Math.floor(walkClock*(sprint.active?12:8))%4:0;
+ const screenX=facing.x*Math.cos(yaw)-facing.z*Math.sin(yaw),screenZ=facing.x*Math.sin(yaw)+facing.z*Math.cos(yaw),dir=Math.abs(screenX)>Math.abs(screenZ)?(screenX>0?2:1):(screenZ>0?0:3),gait=walking?blockWalk.gait:'idle',step=blockWalk.frame;
  setActor(hero,player,dir,step,gait);for(const a of actors.slice(1)){const d=Math.abs(Math.sin(yaw))>.7?(Math.sin(yaw)>0?1:2):0;setActor(a,a.pos,d);}
  if(++occlusionFrame%8===0)fadeOccluders();renderer.render(scene,camera);if(occlusionFrame%8===0)updateHUD();requestAnimationFrame(frame);
 }

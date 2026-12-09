@@ -90,54 +90,103 @@ export function walkable(world,p,r=.28){
 }
 export function findFree(world,p){if(walkable(world,p))return {...p};for(let r=.5;r<10;r+=.5)for(let a=0;a<Math.PI*2;a+=Math.PI/12){const q={x:p.x+Math.cos(a)*r,z:p.z+Math.sin(a)*r};if(walkable(world,q))return q;}throw Error('No accessible starting point');}
 export function cameraVector(x,z,yaw){const l=Math.hypot(x,z);if(!l)return {x:0,z:0};return {x:(x*Math.cos(yaw)+z*Math.sin(yaw))/l,z:(-x*Math.sin(yaw)+z*Math.cos(yaw))/l};}
-export function movePlayer(world,p,vector,distance){
+function sweepMovement(world,start,vector,distance,record){
  // Small swept steps prevent tunneling at corners and low frame rates.
- const n=Math.max(1,Math.ceil(distance/.12)),dx=vector.x*distance/n,dz=vector.z*distance/n;let q={...p};
- for(let i=0;i<n;i++){const full={x:q.x+dx,z:q.z+dz};if(walkable(world,full)){q=full;continue;}if(walkable(world,{x:q.x+dx,z:q.z}))q.x+=dx;if(walkable(world,{x:q.x,z:q.z+dz}))q.z+=dz;}
- return q;
+ const steps=Math.max(1,Math.ceil(distance/.12));
+ const dx=vector.x*distance/steps,dz=vector.z*distance/steps;
+ let p=start;
+ for(let i=0;i<steps;i++){
+  const full={x:p.x+dx,z:p.z+dz};
+  if(walkable(world,full)){p=full;record?.(p);continue;}
+  const xOnly={x:p.x+dx,z:p.z};
+  if(dx&&walkable(world,xOnly)){p=xOnly;record?.(p);}
+  const zOnly={x:p.x,z:p.z+dz};
+  if(dz&&walkable(world,zOnly)){p=zOnly;record?.(p);}
+ }
+ return p;
 }
+export function movePlayer(world,p,vector,distance){
+ return sweepMovement(world,p,vector,distance);
+}
+export const TURN_ONLY_SECONDS=.11;
 export class TurnWalkInput{
- constructor(){this.held=new Map();this.age=0;this.signature='';this.heading=null;}
+ constructor(){this.held=new Map();this.clear();}
  press(id,x,z){this.held.set(id,{x,z});}
  release(id){this.held.delete(id);if(!this.held.size)this.clear();}
- clear(){this.held.clear();this.age=0;this.signature='';this.heading=null;}
- update(dt,yaw){let x=0,z=0;for(const v of this.held.values()){x+=v.x;z+=v.z;}x=Math.sign(x);z=Math.sign(z);const signature=x+','+z;
-  if(signature!==this.signature){this.age=0;this.signature=signature;this.heading=yaw;}
-  // A new direction uses the visible camera. Holding it keeps a straight world
-  // heading: an automatic camera blend must never steer the player's feet.
-  const vector=cameraVector(x,z,this.heading??yaw),moving=(x!==0||z!==0);this.age+=dt;
-  return {vector,facing:moving,walking:moving&&this.age>=.15};
+ clear(){this.held.clear();this.age=0;this.signature='';this.heading=0;}
+ update(dt,yaw,continuing=false){
+  let x=0,z=0;
+  for(const direction of this.held.values()){x+=direction.x;z+=direction.z;}
+  x=Math.sign(x);z=Math.sign(z);
+  const signature=x+','+z,moving=x!==0||z!==0;
+  if(signature!==this.signature){
+   const ready=continuing||(this.signature!==''&&this.signature!=='0,0'&&this.age>=TURN_ONLY_SECONDS);
+   this.age=moving&&ready?TURN_ONLY_SECONDS:0;
+   this.signature=signature;
+   this.heading=yaw;
+  }
+  // A fresh direction uses the visible camera. Motion on a held heading
+  // stays straight even as the street camera rotates.
+  const startDelay=Math.max(0,TURN_ONLY_SECONDS-this.age);
+  this.age=Math.min(TURN_ONLY_SECONDS,this.age+dt);
+  return {vector:cameraVector(x,z,this.heading),facing:moving,walking:moving&&dt+1e-9>=startDelay,startDelay};
  }
 }
 export function angleDelta(a,b){return Math.atan2(Math.sin(b-a),Math.cos(b-a));}
 // A movement block is a fixed stride along the input heading. The map's
 // polygons are continuous, so a stride can still stop or slide at a facade.
 export const WALK_BLOCK = 1.05;
+function planStride(world,start,vector){
+ const points=[{position:start,distance:0}];
+ sweepMovement(world,start,vector,WALK_BLOCK,position=>{
+  const previous=points.at(-1);
+  const distance=Math.hypot(position.x-previous.position.x,position.z-previous.position.z);
+  if(distance>0)points.push({position,distance:previous.distance+distance});
+ });
+ return points;
+}
+
 export class BlockWalk {
  constructor(){this.reset();}
- reset(){this.step=null;this.moving=false;}
- update(world,position,control,dt,speed){
+ reset(){this.step=null;this.moving=false;this.foot=0;this.frame=0;this.gait='idle';this.direction=null;}
+ update(world,position,control,dt,speed,running=false){
   this.moving=false;
   let remaining=dt;
   while(remaining>1e-9){
    if(!this.step){
     if(!control.walking)break;
-    const end=movePlayer(world,position,control.vector,WALK_BLOCK);
-    const length=Math.hypot(end.x-position.x,end.z-position.z);
+    // The turn-only timer and any previous stride can overlap.
+    remaining=Math.min(remaining,dt-(control.startDelay??0));
+    if(remaining<=1e-9)break;
+    const points=planStride(world,position,control.vector);
+    const length=points.at(-1).distance;
     if(length<1e-4)break;
-    // Replay the same swept collision path during the step, including wall slides.
-    this.step={start:position,end,vector:control.vector,duration:WALK_BLOCK/speed,elapsed:0};
+    this.step={points,length,speed,progress:0,segment:1};
+    this.direction=control.vector;
+    this.gait=running?'run':'walk';
+    this.foot^=1;
    }
-   const step=this.step,advance=Math.min(remaining,step.duration-step.elapsed);
-   step.elapsed+=advance;
+   const step=this.step,advance=Math.min(remaining,(step.length-step.progress)/step.speed);
+   step.progress+=advance*step.speed;
    remaining-=advance;
-   this.moving=true;
-   if(step.duration-step.elapsed<=1e-9){
-    position=step.end;
+   if(step.length-step.progress<=1e-9){
+    position=step.points.at(-1).position;
     this.step=null;
+    this.frame=1;
    }else{
-    position=movePlayer(world,step.start,step.vector,WALK_BLOCK*step.elapsed/step.duration);
+    while(step.points[step.segment].distance<step.progress)step.segment++;
+    const a=step.points[step.segment-1],b=step.points[step.segment];
+    const t=(step.progress-a.distance)/(b.distance-a.distance);
+    const sample={x:a.position.x+(b.position.x-a.position.x)*t,z:a.position.z+(b.position.z-a.position.z)*t};
+    // A very tight corner can cut across a rounded collision edge between samples.
+    if(walkable(world,sample))position=sample;
+    this.frame=step.progress/step.length<.82?(this.foot?0:2):1;
    }
+   this.moving=true;
+  }
+  if(!this.moving){
+   this.foot=0;
+   this.gait='idle';
   }
   return position;
  }
