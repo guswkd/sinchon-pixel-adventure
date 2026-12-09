@@ -4,9 +4,9 @@ import {addHyundaiDetails} from './hyundai-model.mjs';
 import {DETAIL_ZONES,detailZoneAtSurvey} from './building-survey.mjs?v=4';
 import {addUplexDetails} from './uplex-model.mjs';
 import * as THREE from './vendor/three.module.min.js';
-import {createWorld,toWorld,inside,segmentDistance,sectionAt,walkable,findFree,movePlayer,TurnWalkInput,OcclusionCamera,OCCLUSION_ANGLES,RunControl,SCALE,PLAYER_HEIGHT} from './world.mjs?v=21';
+import {createWorld,toWorld,inside,segmentDistance,sectionAt,walkable,findFree,BlockWalk,TurnWalkInput,OcclusionCamera,OCCLUSION_ANGLES,RunControl,SCALE,PLAYER_HEIGHT} from './world.mjs?v=22';
 import {paintAvatar,loadAvatar} from './avatar.mjs?v=5';
-const sprint=new RunControl();
+const sprint=new RunControl(),blockWalk=new BlockWalk();
 const $=s=>document.querySelector(s),canvas=$('#scene');
 await Promise.all([document.fonts.ready,loadAvatar()]);
 const world=createWorld(CITY_GEOGRAPHY),input=new TurnWalkInput();
@@ -180,18 +180,18 @@ function nearest(){
  }
  return {...point,d};
 }
-function inspect(){if(mapOpen){toggleMap(false);return;}if(dialog){closeDialog();return;}const p=nearest();if(p.d>5){showNotice('장소 가까이에서 살펴볼 수 있어요.');return;}input.clear();dialog=true;$('#speaker').textContent=p.name;$('#words').textContent=p.text;$('#speech').hidden=false;$('#close-speech').focus();}
-function closeDialog(){dialog=false;$('#speech').hidden=true;input.clear();canvas.focus();}
+function inspect(){if(mapOpen){toggleMap(false);return;}if(dialog){closeDialog();return;}const p=nearest();if(p.d>5){showNotice('장소 가까이에서 살펴볼 수 있어요.');return;}input.clear();blockWalk.reset();dialog=true;$('#speaker').textContent=p.name;$('#words').textContent=p.text;$('#speech').hidden=false;$('#close-speech').focus();}
+function closeDialog(){dialog=false;$('#speech').hidden=true;input.clear();blockWalk.reset();canvas.focus();}
 function rotate(delta){view.rotate(delta);syncAuto();showNotice(view.enabled?'길을 따라 시점이 돌아가요.':'수동 시점 · C를 누르면 길 따라 회전으로 돌아와요.');}
 function syncAuto(){$('#auto').setAttribute('aria-pressed',String(view.enabled));$('#auto b').textContent=view.enabled?'켜짐':'꺼짐';}
 function toggleAuto(){view.toggle();syncAuto();canvas.focus();}
 function toggleZoom(){zoomed=!zoomed;$('#zoom').innerHTML=(zoomed?'멀리 보기':'가까이 보기')+' <kbd>Z</kbd>';resize();canvas.focus();}
-function toggleMap(open=!mapOpen){mapOpen=open;input.clear();$('#map-overlay').hidden=!open;if(open){drawMap();$('#close-map').focus();}else canvas.focus();}
-function home(){if(dialog)closeDialog();if(mapOpen)toggleMap(false);player={...world.spawn};input.clear();view.reset(player);visibilityScores=[];visibilityAge=1;yaw=view.yaw;syncAuto();follow.set(player.x,0,player.z);showNotice('신촌역 앞으로 돌아왔어요.');canvas.focus();}
+function toggleMap(open=!mapOpen){mapOpen=open;input.clear();blockWalk.reset();$('#map-overlay').hidden=!open;if(open){drawMap();$('#close-map').focus();}else canvas.focus();}
+function home(){if(dialog)closeDialog();if(mapOpen)toggleMap(false);player={...world.spawn};input.clear();blockWalk.reset();view.reset(player);visibilityScores=[];visibilityAge=1;yaw=view.yaw;syncAuto();follow.set(player.x,0,player.z);showNotice('신촌역 앞으로 돌아왔어요.');canvas.focus();}
 const dirs={ArrowUp:[0,-1],KeyW:[0,-1],ArrowDown:[0,1],KeyS:[0,1],ArrowLeft:[-1,0],KeyA:[-1,0],ArrowRight:[1,0],KeyD:[1,0]};
 window.addEventListener('keydown',e=>{if(e.ctrlKey||e.metaKey||e.altKey||['INPUT','TEXTAREA','SELECT','A'].includes(e.target?.tagName))return;const code=e.code;if(e.target?.tagName==='BUTTON'&&['Space','Enter'].includes(code))return;if(!dirs[code]&&!['KeyQ','KeyR','KeyC','KeyZ','KeyM','KeyE','Space','Enter','Escape','ShiftLeft','ShiftRight'].includes(code))return;e.preventDefault();if(code.startsWith('Shift')){sprint.press(code);return;}if(dirs[code]){if(!dialog&&!mapOpen&&!e.repeat)input.press(code,...dirs[code]);return;}if(e.repeat)return;if(code==='Escape'){if(dialog)closeDialog();if(mapOpen)toggleMap(false);return;}if(['Space','Enter','KeyE'].includes(code)){inspect();return;}if(code==='KeyM'){toggleMap();return;}if(dialog||mapOpen)return;if(code==='KeyQ')rotate(-Math.PI/4);if(code==='KeyR')rotate(Math.PI/4);if(code==='KeyC')toggleAuto();if(code==='KeyZ')toggleZoom();},{capture:true});
 window.addEventListener('keyup',e=>{input.release(e.code);if(e.code.startsWith('Shift'))sprint.release(e.code);});
-function clear(){input.clear();sprint.clearHeld();}window.addEventListener('blur',clear);document.addEventListener('visibilitychange',clear);
+function clear(){input.clear();blockWalk.reset();sprint.clearHeld();}window.addEventListener('blur',clear);document.addEventListener('visibilitychange',clear);
 const touchDirs={up:[0,-1],down:[0,1],left:[-1,0],right:[1,0]};
 for(const b of document.querySelectorAll('[data-dir]')){b.addEventListener('pointerdown',e=>{e.preventDefault();if(dialog||mapOpen)return;b.setPointerCapture(e.pointerId);input.press('pointer:'+e.pointerId,...touchDirs[b.dataset.dir]);});for(const type of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(type,e=>{e.preventDefault();input.release('pointer:'+e.pointerId);});b.addEventListener('contextmenu',e=>e.preventDefault());}
 $('#rotate-left').onclick=()=>{rotate(-Math.PI/4);canvas.focus();};$('#rotate-right').onclick=()=>{rotate(Math.PI/4);canvas.focus();};$('#auto').onclick=toggleAuto;$('#run-toggle').onclick=()=>{sprint.toggle();syncRun();canvas.focus();};$('#zoom').onclick=toggleZoom;$('#inspect').onclick=inspect;$('#touch-inspect').onclick=inspect;$('#close-speech').onclick=closeDialog;$('#map-button').onclick=()=>toggleMap();$('#close-map').onclick=()=>toggleMap(false);$('#home').onclick=home;canvas.addEventListener('pointerdown',()=>canvas.focus());
@@ -252,8 +252,16 @@ function updateHUD(){
  for(const p of world.landmarks)if(Math.hypot(player.x-p.x,player.z-p.z)<5&&!visited.has(p.id)){visited.add(p.id);document.querySelector(`[data-stop="${p.id}"]`).classList.add('visited');showNotice(visited.size===world.landmarks.length?'열린 구간의 모든 장소를 걸었어요.':p.name+'에 도착했어요.');}
 }
 function frame(ms){const dt=Math.min((ms-last)/1000||0,.05);last=ms;
- if(!dialog&&!mapOpen){const control=input.update(dt,yaw);if(control.facing)facing=control.vector;walking=false;if(control.walking){const next=movePlayer(world,player,control.vector,sprint.speed*dt),d=Math.hypot(next.x-player.x,next.z-player.z);walking=d>.0001;distance+=d;player=next;if(walking)walkClock+=dt;}
- }else walking=false;
+ walking=false;
+ if(!dialog&&!mapOpen){
+  const control=input.update(dt,yaw);
+  if(control.facing)facing=control.vector;
+  const next=blockWalk.update(world,player,control,dt,sprint.speed);
+  distance+=Math.hypot(next.x-player.x,next.z-player.z);
+  player=next;
+  walking=blockWalk.moving;
+  if(walking)walkClock+=dt;
+ }
  visibilityAge+=dt;if(view.enabled&&visibilityAge>=.2){visibilityScores=sampleVisibility();visibilityAge=0;}
  view.update(player,dt,visibilityScores);yaw=view.yaw;
  // Smooth the player's anchor, not the rotating look-ahead offset. Otherwise

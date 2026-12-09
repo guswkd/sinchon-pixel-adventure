@@ -110,6 +110,23 @@ export class TurnWalkInput{
  }
 }
 export function angleDelta(a,b){return Math.atan2(Math.sin(b-a),Math.cos(b-a));}
+// A movement block is a fixed stride along the input heading. The map's
+// polygons are continuous, so a stride can still stop or slide at a facade.
+export const WALK_BLOCK = 1.05;
+export class BlockWalk {
+ constructor(){this.reset();}
+ reset(){this.timeToStep=0;this.moving=false;}
+ update(world,position,control,dt,speed){
+  if(!control.walking){this.reset();return position;}
+  this.timeToStep-=dt;
+  if(this.timeToStep>1e-9)return position;
+  this.timeToStep+=WALK_BLOCK/speed;
+  const next=movePlayer(world,position,control.vector,WALK_BLOCK);
+  this.moving=Math.hypot(next.x-position.x,next.z-position.z)>1e-4;
+  return next;
+ }
+}
+
 export class RunControl{
  constructor(){this.toggled=false;this.held=new Set();}
  press(code){this.held.add(code);}
@@ -117,7 +134,7 @@ export class RunControl{
  clearHeld(){this.held.clear();}
  toggle(){this.toggled=!this.toggled;}
  get active(){return this.toggled||this.held.size>0;}
- get speed(){return this.active?7.4:4.1;}
+ get speed(){return this.active?9.2:5.2;}
 }
 
 const roadYaw=(a,b)=>Math.atan2(a.x-b.x,a.z-b.z);

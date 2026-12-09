@@ -20,15 +20,15 @@ const slide=movePlayer(simple,{x:-.4,z:-1},{x:Math.SQRT1_2,z:Math.SQRT1_2},2);as
 assert.equal(inside({x:1,z:0},simple.buildings[0].points),true);assert.ok(Math.abs(angleDelta(Math.PI-.1,-Math.PI+.1)-.2)<1e-9);
 console.log('PASS continuous collision, corner sliding, shortest-angle rotation');
 
-const {RunControl}=await import('../prototype/world.mjs');
+const {RunControl,BlockWalk,WALK_BLOCK}=await import('../prototype/world.mjs');
 const {avatarFrame,AVATAR_SIZE}=await import('../prototype/avatar.mjs');
-const sprint=new RunControl();assert.equal(sprint.speed,4.1);
+const sprint=new RunControl();assert.equal(sprint.speed,5.2);
 sprint.press('ShiftLeft');sprint.press('ShiftRight');sprint.release('ShiftLeft');assert.ok(sprint.active,'right shift stays active when left is released');
 sprint.clearHeld();assert.equal(sprint.active,false,'blur clears held run keys');
-sprint.toggle();assert.equal(sprint.speed,7.4);sprint.clearHeld();assert.ok(sprint.active,'mobile toggle survives focus loss');sprint.toggle();assert.equal(sprint.active,false);
+sprint.toggle();assert.equal(sprint.speed,9.2);sprint.clearHeld();assert.ok(sprint.active,'mobile toggle survives focus loss');sprint.toggle();assert.equal(sprint.active,false);
 const open={bounds:{minX:-100,maxX:100,minZ:-100,maxZ:100},buildings:[]};
 const walkDistance=movePlayer(open,{x:0,z:0},cameraVector(1,-1,0),sprint.speed);sprint.toggle();const runDistance=movePlayer(open,{x:0,z:0},cameraVector(1,-1,0),sprint.speed);
-assert.ok(Math.abs(Math.hypot(runDistance.x,runDistance.z)/Math.hypot(walkDistance.x,walkDistance.z)-7.4/4.1)<1e-8);
+assert.ok(Math.abs(Math.hypot(runDistance.x,runDistance.z)/Math.hypot(walkDistance.x,walkDistance.z)-9.2/5.2)<1e-8);
 assert.ok(movePlayer(simple,{x:-3,z:0},{x:1,z:0},sprint.speed).x<-.27,'running also stops at building walls');
 for(const gait of ['idle','walk','run'])for(let dir=0;dir<4;dir++)for(let frame=0;frame<4;frame++){
  const pose=avatarFrame(dir,gait,frame);assert.equal(pose.dir,dir);
@@ -57,19 +57,28 @@ for(const id of ['ArrowUp','pointer:1'])for(const [x,z] of [[0,-1],[0,1],[-1,0],
 }
 console.log('PASS held-direction stability, release/repress at current camera and touch');
 
-// Current fixed-front camera: clear street walking stays straight at all rates.
-for(const speed of [4.1,7.4])for(const hz of [30,60,120]){
- const start=toWorld([240,543]),keys=new TurnWalkInput(),camera=new OcclusionCamera();let p={...start};
+// Exercise the actual stride loop at multiple refresh rates on the station road.
+for(const speed of [5.2,9.2])for(const hz of [30,60,120]){
+ const start=toWorld([240,543]),keys=new TurnWalkInput(),camera=new OcclusionCamera(),steps=new BlockWalk();
+ let p=start;
  keys.press('up',0,-1);
  for(let i=0;i<hz*4;i++){
-  const control=keys.update(1/hz,camera.yaw);
-  if(control.walking)p=movePlayer(world,p,control.vector,speed/hz);
+  const control=keys.update(1/hz,camera.yaw),next=steps.update(world,p,control,1/hz,speed);
+  if(i/hz<.15-1/hz)assert.equal(next,p,'short press stays on the current block');
+  if(next!==p)assert.ok(Math.abs(p.z-next.z-WALK_BLOCK)<1e-8,'advances a full block on clear ground');
+  p=next;
   camera.update(p,1/hz);
   assert.ok(Math.abs(p.x-start.x)<1e-9,'current camera does not steer held input');
  }
- assert.ok(start.z-p.z>speed*3.8,'clear street stays walkable at walking and running speeds');
+ assert.ok(Math.abs(start.z-p.z-speed*3.85)<=WALK_BLOCK,'block cadence maintains target speed');
+ keys.release('up');
+ assert.equal(steps.update(world,p,keys.update(1/hz,camera.yaw),1/hz,speed),p,'release leaves no queued stride');
 }
-console.log('PASS current-camera street walk/run at 30/60/120 Hz');
+const wallSteps=new BlockWalk();
+let wallPosition={x:-.8,z:0};
+for(let i=0;i<120;i++)wallPosition=wallSteps.update(simple,wallPosition,{walking:true,vector:{x:1,z:0}},1/60,9.2);
+assert.ok(wallPosition.x<-.27,'a full stride cannot jump through a wall');
+console.log('PASS block walking: cadence at 30/60/120 Hz, tap, release and swept wall collision');
 
 const bridge=world.buildings.find(b=>b.id==='1041227528');
 assert.equal(bridge.type,'bridge');assert.ok(Math.abs(bridge.baseHeight-3.64)<1e-9);assert.ok(Math.abs(bridge.height-4.48)<1e-9);
