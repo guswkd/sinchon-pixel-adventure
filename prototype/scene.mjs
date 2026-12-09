@@ -4,7 +4,7 @@ import {addHyundaiDetails} from './hyundai-model.mjs';
 import {DETAIL_ZONES,detailZoneAtSurvey} from './building-survey.mjs?v=4';
 import {addUplexDetails} from './uplex-model.mjs';
 import * as THREE from './vendor/three.module.min.js';
-import {createWorld,toWorld,inside,segmentDistance,sectionAt,walkable,findFree,BlockWalk,TurnWalkInput,OcclusionCamera,OCCLUSION_ANGLES,RunControl,SCALE,PLAYER_HEIGHT} from './world.mjs?v=22';
+import {createWorld,toWorld,inside,segmentDistance,sectionAt,walkable,findFree,BlockWalk,TurnWalkInput,OcclusionCamera,OCCLUSION_ANGLES,RunControl,SCALE,PLAYER_HEIGHT} from './world.mjs?v=23';
 import {paintAvatar,loadAvatar} from './avatar.mjs?v=5';
 const sprint=new RunControl(),blockWalk=new BlockWalk();
 const $=s=>document.querySelector(s),canvas=$('#scene');
@@ -255,10 +255,11 @@ function frame(ms){const dt=Math.min((ms-last)/1000||0,.05);last=ms;
  walking=false;
  if(!dialog&&!mapOpen){
   const control=input.update(dt,yaw);
-  if(control.facing)facing=control.vector;
+  if(control.facing&&!blockWalk.step)facing=control.vector;
   const next=blockWalk.update(world,player,control,dt,sprint.speed);
   distance+=Math.hypot(next.x-player.x,next.z-player.z);
   player=next;
+  if(blockWalk.step)facing=blockWalk.step.vector;
   walking=blockWalk.moving;
   if(walking)walkClock+=dt;
  }

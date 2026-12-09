@@ -65,14 +65,17 @@ for(const speed of [5.2,9.2])for(const hz of [30,60,120]){
  for(let i=0;i<hz*4;i++){
   const control=keys.update(1/hz,camera.yaw),next=steps.update(world,p,control,1/hz,speed);
   if(i/hz<.15-1/hz)assert.equal(next,p,'short press stays on the current block');
-  if(next!==p)assert.ok(Math.abs(p.z-next.z-WALK_BLOCK)<1e-8,'advances a full block on clear ground');
+  assert.ok(p.z-next.z<=speed/hz+1e-8,'stride animates without jumping');
   p=next;
   camera.update(p,1/hz);
   assert.ok(Math.abs(p.x-start.x)<1e-9,'current camera does not steer held input');
  }
  assert.ok(Math.abs(start.z-p.z-speed*3.85)<=WALK_BLOCK,'block cadence maintains target speed');
  keys.release('up');
- assert.equal(steps.update(world,p,keys.update(1/hz,camera.yaw),1/hz,speed),p,'release leaves no queued stride');
+ for(let i=0;i<hz;i++)p=steps.update(world,p,keys.update(1/hz,camera.yaw),1/hz,speed);
+ const blocks=(start.z-p.z)/WALK_BLOCK;
+ assert.ok(Math.abs(blocks-Math.round(blocks))<1e-8,'release completes the current block');
+ assert.equal(steps.update(world,p,keys.update(1/hz,camera.yaw),1/hz,speed),p,'release starts no additional stride');
 }
 const wallSteps=new BlockWalk();
 let wallPosition={x:-.8,z:0};

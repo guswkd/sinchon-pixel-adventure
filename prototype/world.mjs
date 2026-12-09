@@ -115,15 +115,31 @@ export function angleDelta(a,b){return Math.atan2(Math.sin(b-a),Math.cos(b-a));}
 export const WALK_BLOCK = 1.05;
 export class BlockWalk {
  constructor(){this.reset();}
- reset(){this.timeToStep=0;this.moving=false;}
+ reset(){this.step=null;this.moving=false;}
  update(world,position,control,dt,speed){
-  if(!control.walking){this.reset();return position;}
-  this.timeToStep-=dt;
-  if(this.timeToStep>1e-9)return position;
-  this.timeToStep+=WALK_BLOCK/speed;
-  const next=movePlayer(world,position,control.vector,WALK_BLOCK);
-  this.moving=Math.hypot(next.x-position.x,next.z-position.z)>1e-4;
-  return next;
+  this.moving=false;
+  let remaining=dt;
+  while(remaining>1e-9){
+   if(!this.step){
+    if(!control.walking)break;
+    const end=movePlayer(world,position,control.vector,WALK_BLOCK);
+    const length=Math.hypot(end.x-position.x,end.z-position.z);
+    if(length<1e-4)break;
+    // Replay the same swept collision path during the step, including wall slides.
+    this.step={start:position,end,vector:control.vector,duration:WALK_BLOCK/speed,elapsed:0};
+   }
+   const step=this.step,advance=Math.min(remaining,step.duration-step.elapsed);
+   step.elapsed+=advance;
+   remaining-=advance;
+   this.moving=true;
+   if(step.duration-step.elapsed<=1e-9){
+    position=step.end;
+    this.step=null;
+   }else{
+    position=movePlayer(world,step.start,step.vector,WALK_BLOCK*step.elapsed/step.duration);
+   }
+  }
+  return position;
  }
 }
 
